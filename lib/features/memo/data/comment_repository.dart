@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:memospace/core/connectivity/connectivity_cubit.dart';
 import 'package:memospace/features/memo/models/comment.dart';
+import 'package:memospace/services/notification_service.dart';
 
 class CommentRepository {
   final _db = FirebaseFirestore.instance;
@@ -45,6 +48,27 @@ class CommentRepository {
       'memoId': memoId,
       'createdAt': FieldValue.serverTimestamp(),
     });
-    await batch.commit();
+    final isOnline = await ConnectivityCubit.checkOnlineNow();
+    final future = batch.commit();
+    final actorName =
+        (u.displayName != null && u.displayName!.trim().isNotEmpty)
+            ? u.displayName!.trim()
+            : 'Teman tim';
+    unawaited(NotificationService.instance.notifyWorkspaceMembers(
+      workspaceId: wsId,
+      title: 'Komentar baru di "$memoTitle"',
+      body: '$actorName: $text',
+      memoId: memoId,
+      type: 'comment_added',
+    ));
+    if (!isOnline) {
+      unawaited(future.catchError((_) {}));
+      return;
+    }
+    try {
+      await future.timeout(const Duration(seconds: 3));
+    } on TimeoutException {
+      unawaited(future.catchError((_) {}));
+    }
   }
 }

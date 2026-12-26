@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../../core/app_theme.dart';
 import '../../../core/widgets/app_bottom_sheet.dart';
+import '../../../core/widgets/confirm_dialog.dart';
 import '../../../services/auth_service.dart';
 import '../../auth/screens/login_screen.dart';
 import '../../memo/cubit/memo_cubit.dart';
@@ -31,6 +32,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _logout() async {
+    final confirmed = await showConfirmDialog(
+      context: context,
+      title: 'Keluar dari akun?',
+      message:
+          'Kamu perlu masuk kembali dengan email dan password untuk mengakses ruang kerja tim.',
+      confirmLabel: 'Ya, keluar',
+      icon: Icons.logout_rounded,
+    );
+    if (!confirmed || !mounted) return;
+
     await _authService.logout();
     if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(

@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../../../core/app_theme.dart';
 import '../../../../core/widgets/app_bottom_sheet.dart';
+import '../../../../core/widgets/confirm_dialog.dart';
 import '../../../../core/widgets/urgent_flame_card.dart';
 import '../../memo/cubit/memo_cubit.dart';
 import '../../memo/models/memo.dart';
@@ -25,6 +26,11 @@ class KanbanBoard extends StatefulWidget {
 
 class _KanbanBoardState extends State<KanbanBoard> {
   final ScrollController _horizontalScrollController = ScrollController();
+  final Map<String, ScrollController> _columnScrollControllers = {
+    'todo': ScrollController(),
+    'doing': ScrollController(),
+    'done': ScrollController(),
+  };
   String? _draggingMemoId;
 
   static const List<Map<String, dynamic>> _columnDefs = [
@@ -48,6 +54,9 @@ class _KanbanBoardState extends State<KanbanBoard> {
   @override
   void dispose() {
     _horizontalScrollController.dispose();
+    for (final ctrl in _columnScrollControllers.values) {
+      ctrl.dispose();
+    }
     super.dispose();
   }
 
@@ -647,11 +656,21 @@ class _KanbanBoardState extends State<KanbanBoard> {
                       if (isEdit) ...[
                         Expanded(
                           child: ElevatedButton(
-                            onPressed: () {
-                              context.read<MemoCubit>().delete(
+                            onPressed: () async {
+                              final confirmed = await showConfirmDialog(
+                                context: ctx,
+                                title: 'Hapus kartu?',
+                                message:
+                                    'Kartu "${existingMemo.title.isEmpty ? 'Untitled task' : existingMemo.title}" akan dihapus permanen dari board ini.',
+                                confirmLabel: 'Hapus',
+                                icon: Icons.delete_outline_rounded,
+                              );
+                              if (!confirmed || !mounted) return;
+                              await context.read<MemoCubit>().delete(
                                     widget.workspaceId,
                                     existingMemo.id,
                                   );
+                              if (!ctx.mounted) return;
                               Navigator.pop(ctx);
                               if (mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
@@ -1098,6 +1117,11 @@ class _KanbanBoardState extends State<KanbanBoard> {
                       },
                       builder: (context, candidateData, rejectedData) {
                         final isHovering = candidateData.isNotEmpty;
+                        final screenHeight = MediaQuery.of(context).size.height;
+                        final columnCardsMaxHeight =
+                            (screenHeight * 0.48).clamp(280.0, 440.0);
+                        final colScrollController =
+                            _columnScrollControllers[colId]!;
 
                         return AnimatedContainer(
                           duration: const Duration(milliseconds: 160),
@@ -1117,6 +1141,7 @@ class _KanbanBoardState extends State<KanbanBoard> {
                                   ),
                           ),
                           child: Column(
+                            mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               // Column Header
@@ -1173,103 +1198,138 @@ class _KanbanBoardState extends State<KanbanBoard> {
                               ),
                               const SizedBox(height: 10),
 
-                              if (isHovering)
-                                Container(
-                                  width: double.infinity,
-                                  margin: const EdgeInsets.only(bottom: 8),
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 10),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.85),
-                                    borderRadius: BorderRadius.circular(16),
-                                  ),
-                                  child: Text(
-                                    'Lepas untuk pindah ke $colTitle',
-                                    textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w700,
-                                      color: AppTheme.olive,
-                                    ),
-                                  ),
+                              // Lapisan scroll vertikal internal per kolom agar halaman utama tidak memanjang ke bawah
+                              ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxHeight: columnCardsMaxHeight,
                                 ),
-
-                              if (cards.isEmpty && !isHovering)
-                                Container(
-                                  width: double.infinity,
-                                  margin: const EdgeInsets.only(bottom: 8),
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 24,
-                                    horizontal: 12,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.5),
-                                    borderRadius: BorderRadius.circular(18),
-                                  ),
-                                  child: Text(
-                                    'Belum ada kartu di $colTitle.\nTarik kartu ke sini atau klik + Add card.',
-                                    textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w600,
-                                      color: AppTheme.faint,
-                                      height: 1.4,
+                                child: Scrollbar(
+                                  controller: colScrollController,
+                                  thumbVisibility: cards.length > 2,
+                                  radius: const Radius.circular(8),
+                                  thickness: 3.5,
+                                  child: SingleChildScrollView(
+                                    controller: colScrollController,
+                                    physics: _draggingMemoId != null
+                                        ? const NeverScrollableScrollPhysics()
+                                        : const BouncingScrollPhysics(),
+                                    padding: EdgeInsets.only(
+                                      right: cards.length > 2 ? 6 : 0,
                                     ),
-                                  ),
-                                ),
-
-                              // Cards List (Direct Draggable so mouse/touch drag works immediately)
-                              ...cards.map((memo) {
-                                return Draggable<Memo>(
-                                  data: memo,
-                                  onDragStarted: () => setState(
-                                    () => _draggingMemoId = memo.id,
-                                  ),
-                                  onDragEnd: (_) => setState(
-                                    () => _draggingMemoId = null,
-                                  ),
-                                  onDraggableCanceled: (_, __) => setState(
-                                    () => _draggingMemoId = null,
-                                  ),
-                                  feedback: Material(
-                                    color: Colors.transparent,
-                                    child: Transform.rotate(
-                                      angle: 0.025,
-                                      child: SizedBox(
-                                        width: 220,
-                                        child: Opacity(
-                                          opacity: 0.95,
-                                          child: _buildKanbanCard(
-                                            memo,
-                                            colId,
-                                            colTitle,
-                                            isDraggingFeedback: true,
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        if (isHovering)
+                                          Container(
+                                            width: double.infinity,
+                                            margin: const EdgeInsets.only(
+                                                bottom: 8),
+                                            padding: const EdgeInsets.symmetric(
+                                                vertical: 10),
+                                            decoration: BoxDecoration(
+                                              color: Colors.white
+                                                  .withValues(alpha: 0.85),
+                                              borderRadius:
+                                                  BorderRadius.circular(16),
+                                            ),
+                                            child: Text(
+                                              'Lepas untuk pindah ke $colTitle',
+                                              textAlign: TextAlign.center,
+                                              style: const TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w700,
+                                                color: AppTheme.olive,
+                                              ),
+                                            ),
                                           ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  childWhenDragging: Opacity(
-                                    opacity: 0.3,
-                                    child: _buildKanbanCard(
-                                      memo,
-                                      colId,
-                                      colTitle,
-                                    ),
-                                  ),
-                                  child: MouseRegion(
-                                    cursor: SystemMouseCursors.grab,
-                                    child: _buildKanbanCard(
-                                      memo,
-                                      colId,
-                                      colTitle,
-                                    ),
-                                  ),
-                                );
-                              }),
 
-                              // + Add card button
-                              const SizedBox(height: 2),
+                                        if (cards.isEmpty && !isHovering)
+                                          Container(
+                                            width: double.infinity,
+                                            margin: const EdgeInsets.only(
+                                                bottom: 8),
+                                            padding: const EdgeInsets.symmetric(
+                                              vertical: 24,
+                                              horizontal: 12,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: Colors.white
+                                                  .withValues(alpha: 0.5),
+                                              borderRadius:
+                                                  BorderRadius.circular(18),
+                                            ),
+                                            child: Text(
+                                              'Belum ada kartu di $colTitle.\nTarik kartu ke sini atau klik + Add card.',
+                                              textAlign: TextAlign.center,
+                                              style: const TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w600,
+                                                color: AppTheme.faint,
+                                                height: 1.4,
+                                              ),
+                                            ),
+                                          ),
+
+                                        // Cards List (Direct Draggable so mouse/touch drag works immediately)
+                                        ...cards.map((memo) {
+                                          return Draggable<Memo>(
+                                            data: memo,
+                                            onDragStarted: () => setState(
+                                              () => _draggingMemoId = memo.id,
+                                            ),
+                                            onDragEnd: (_) => setState(
+                                              () => _draggingMemoId = null,
+                                            ),
+                                            onDraggableCanceled: (_, __) =>
+                                                setState(
+                                              () => _draggingMemoId = null,
+                                            ),
+                                            feedback: Material(
+                                              color: Colors.transparent,
+                                              child: Transform.rotate(
+                                                angle: 0.025,
+                                                child: SizedBox(
+                                                  width: 220,
+                                                  child: Opacity(
+                                                    opacity: 0.95,
+                                                    child: _buildKanbanCard(
+                                                      memo,
+                                                      colId,
+                                                      colTitle,
+                                                      isDraggingFeedback: true,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                            childWhenDragging: Opacity(
+                                              opacity: 0.3,
+                                              child: _buildKanbanCard(
+                                                memo,
+                                                colId,
+                                                colTitle,
+                                              ),
+                                            ),
+                                            child: MouseRegion(
+                                              cursor: SystemMouseCursors.grab,
+                                              child: _buildKanbanCard(
+                                                memo,
+                                                colId,
+                                                colTitle,
+                                              ),
+                                            ),
+                                          );
+                                        }),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+
+                              // + Add card button (tetap menempel di bawah kolom)
+                              const SizedBox(height: 6),
                               GestureDetector(
                                 onTap: () => _openTaskFormSheet(colId),
                                 child: Container(
@@ -1500,55 +1560,67 @@ class _KanbanBoardState extends State<KanbanBoard> {
           ),
         ),
         const SizedBox(height: 10),
-        Row(
-          children: [
-            _buildStackedAssigneeAvatars(assignees, isUrgent: isDarkFire),
-            const SizedBox(width: 6),
-            if (memo.checklist.isNotEmpty)
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 6,
-                  vertical: 2,
-                ),
-                decoration: BoxDecoration(
-                  color: isDarkFire
-                      ? Colors.white.withValues(alpha: 0.2)
-                      : AppTheme.mint,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  '$doneChecklist/${memo.checklist.length}',
-                  style: TextStyle(
-                    fontSize: 9,
-                    fontWeight: FontWeight.w700,
-                    color: isDarkFire ? Colors.white : AppTheme.olive,
+        SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _buildStackedAssigneeAvatars(assignees, isUrgent: isDarkFire),
+                  if (memo.checklist.isNotEmpty) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isDarkFire
+                            ? Colors.white.withValues(alpha: 0.2)
+                            : AppTheme.mint,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        '$doneChecklist/${memo.checklist.length}',
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w700,
+                          color: isDarkFire ? Colors.white : AppTheme.olive,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              if (dueDate.isNotEmpty)
+                DeadlineBadge(
+                  date: dueDate,
+                  completed: colId == 'done',
+                  onTap: (isDraggingFeedback || !canEdit)
+                      ? null
+                      : () => _openTaskFormSheet(colId, existingMemo: memo),
+                )
+              else if (!isDraggingFeedback && canEdit)
+                GestureDetector(
+                  onTap: () => _openTaskFormSheet(colId, existingMemo: memo),
+                  child: Text(
+                    'Add date',
+                    style: TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.w700,
+                      color: isDarkFire
+                          ? Colors.white.withValues(alpha: 0.8)
+                          : AppTheme.faint,
+                    ),
                   ),
                 ),
-              ),
-            const Spacer(),
-            if (dueDate.isNotEmpty)
-              DeadlineBadge(
-                date: dueDate,
-                completed: colId == 'done',
-                onTap: (isDraggingFeedback || !canEdit)
-                    ? null
-                    : () => _openTaskFormSheet(colId, existingMemo: memo),
-              )
-            else if (!isDraggingFeedback && canEdit)
-              GestureDetector(
-                onTap: () => _openTaskFormSheet(colId, existingMemo: memo),
-                child: Text(
-                  'Add date',
-                  style: TextStyle(
-                    fontSize: 9,
-                    fontWeight: FontWeight.w700,
-                    color: isDarkFire
-                        ? Colors.white.withValues(alpha: 0.8)
-                        : AppTheme.faint,
-                  ),
-                ),
-              ),
-          ],
+            ],
+          ),
         ),
 
         // Quick move column buttons at bottom of card for instant 1-tap move

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/app_theme.dart';
+import '../../../core/widgets/confirm_dialog.dart';
+import '../../../core/widgets/offline_status_widgets.dart';
 import '../../../core/widgets/app_bottom_sheet.dart';
 import '../../memo/cubit/memo_cubit.dart';
 import '../../memo/models/memo.dart';
@@ -784,6 +786,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                   ),
                                 ),
                               ),
+                              if (memo.isPendingSync) const PendingSyncBadge(),
                               if (memo.checklist.isNotEmpty)
                                 Container(
                                   padding: const EdgeInsets.symmetric(
@@ -849,11 +852,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           'Delete memo',
                         ],
                         primaryButtonLabel: 'Done',
-                        onApplied: (action) {
+                        onApplied: (action) async {
                           if (action == 'Delete memo') {
-                            context
+                            final confirmed = await showConfirmDialog(
+                              context: context,
+                              title: 'Hapus memo?',
+                              message:
+                                  'Memo "${memo.title.isEmpty ? 'Untitled memo' : memo.title}" akan dihapus permanen dan tidak bisa dikembalikan.',
+                              confirmLabel: 'Hapus',
+                              icon: Icons.delete_outline_rounded,
+                            );
+                            if (!confirmed || !context.mounted) return;
+                            await context
                                 .read<MemoCubit>()
                                 .delete(memo.workspaceId, memo.id);
+                            if (!context.mounted) return;
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
                                 content: Text('Memo berhasil dihapus'),

@@ -27,6 +27,7 @@ class Memo {
   final List<Map<String, String>> assignees;
   final List<Map<String, dynamic>> attachments;
   final List<Map<String, dynamic>> checklist;
+  final bool isPendingSync;
 
   const Memo({
     required this.id,
@@ -54,6 +55,7 @@ class Memo {
     this.assignees = const [],
     this.attachments = const [],
     this.checklist = const [],
+    this.isPendingSync = false,
   });
 
   /// Mengembalikan daftar anggota yang ditugaskan (minimal 1 anggota)
@@ -94,6 +96,7 @@ class Memo {
     Map<String, dynamic> map,
     String documentId, {
     String workspaceId = '',
+    bool isPendingSync = false,
   }) {
     final updatedAt = (map['updatedAt'] as Timestamp?)?.toDate() ??
         (map['createdAt'] as Timestamp?)?.toDate() ??
@@ -226,13 +229,19 @@ class Memo {
       assignees: parsedAssignees,
       attachments: attachments,
       checklist: checklist,
+      isPendingSync: isPendingSync,
     );
   }
 
   factory Memo.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
     final data = doc.data() ?? {};
     final wsId = data['workspaceId'] as String? ?? '';
-    return Memo.fromMap(data, doc.id, workspaceId: wsId);
+    return Memo.fromMap(
+      data,
+      doc.id,
+      workspaceId: wsId,
+      isPendingSync: doc.metadata.hasPendingWrites,
+    );
   }
 
   Map<String, dynamic> toMap() {
@@ -289,6 +298,7 @@ class Memo {
     List<Map<String, String>>? assignees,
     List<Map<String, dynamic>>? attachments,
     List<Map<String, dynamic>>? checklist,
+    bool? isPendingSync,
   }) {
     return Memo(
       id: id,
@@ -316,6 +326,7 @@ class Memo {
       assignees: assignees ?? this.assignees,
       attachments: attachments ?? this.attachments,
       checklist: checklist ?? this.checklist,
+      isPendingSync: isPendingSync ?? this.isPendingSync,
     );
   }
 }

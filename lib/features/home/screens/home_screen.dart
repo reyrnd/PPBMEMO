@@ -5,6 +5,7 @@ import '../../../core/app_theme.dart';
 import '../../../core/utils/date_formatter.dart';
 import '../../../core/widgets/app_bottom_sheet.dart';
 import '../../../core/widgets/avatar_stack.dart';
+import '../../../core/widgets/offline_status_widgets.dart';
 import '../../../core/widgets/urgent_flame_card.dart';
 import '../../activity/data/activity_repository.dart';
 import '../../activity/models/activity.dart';
@@ -754,6 +755,7 @@ class HomeScreen extends StatelessWidget {
                   tag: memo.tag,
                   dueDate: memo.dueDate,
                   progress: memo.progress,
+                  isPendingSync: memo.isPendingSync,
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
@@ -917,6 +919,7 @@ class HomeScreen extends StatelessWidget {
     required String dueDate,
     required VoidCallback onTap,
     double? progress,
+    bool isPendingSync = false,
   }) {
     return GestureDetector(
       onTap: onTap,
@@ -958,6 +961,10 @@ class HomeScreen extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 8),
+                      if (isPendingSync) ...[
+                        const PendingSyncBadge(),
+                        const SizedBox(width: 6),
+                      ],
                       const Icon(
                         Icons.more_horiz_rounded,
                         size: 17,

@@ -3,6 +3,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:rxdart/rxdart.dart';
 import 'dart:async';
+import '../../../core/connectivity/connectivity_cubit.dart';
+import '../../../services/notification_service.dart';
 import '../models/memo.dart';
 
 abstract class MemoState {}
@@ -27,6 +29,25 @@ class MemoCubit extends Cubit<MemoState> {
 
   MemoCubit() : super(MemoLoaded(const []));
 
+  /// Menjalankan operasi tulis Firestore secara aman saat offline.
+  /// Saat offline, Firestore tetap menyimpan ke cache lokal & antrean sinkronisasi,
+  /// namun Future-nya baru selesai ketika server mengonfirmasi — jadi kita tidak
+  /// memblokir UI dengan menunggu konfirmasi server.
+  Future<void> _writeOfflineSafe(Future<void> Function() operation) async {
+    final isOnline = await ConnectivityCubit.checkOnlineNow();
+    final future = operation();
+    if (!isOnline) {
+      unawaited(future.catchError((_) {}));
+      return;
+    }
+    try {
+      await future.timeout(const Duration(seconds: 3));
+    } on TimeoutException {
+      // Tetap antre di local persistence Firestore jika jaringan lambat/putus di tengah jalan
+      unawaited(future.catchError((_) {}));
+    } catch (_) {}
+  }
+
   void streamMemos(List<String> workspaceIds) {
     _activeWorkspaceIds = List<String>.from(workspaceIds);
     _memosSubscription?.cancel();
@@ -42,12 +63,13 @@ class MemoCubit extends Cubit<MemoState> {
             .collection('workspaces')
             .doc(workspaceId)
             .collection('memos')
-            .snapshots()
+            .snapshots(includeMetadataChanges: true)
             .map((snapshot) => snapshot.docs
                 .map((doc) => Memo.fromMap(
                       doc.data(),
                       doc.id,
                       workspaceId: workspaceId,
+                      isPendingSync: doc.metadata.hasPendingWrites,
                     ))
                 .toList());
       });
@@ -254,21 +276,33 @@ class MemoCubit extends Cubit<MemoState> {
             .doc(workspaceId)
             .collection('memos')
             .doc();
-        await memoDoc.set(newMemoData);
-        try {
-          await _firestore.collection('workspaces').doc(workspaceId).update({
-            'memoCount': FieldValue.increment(1),
-            'updatedAt': FieldValue.serverTimestamp(),
-          });
-        } catch (_) {}
-        try {
-          await _writeActivity(
-            workspaceId: workspaceId,
+        await _writeOfflineSafe(() => memoDoc.set(newMemoData));
+        unawaited(_writeOfflineSafe(() =>
+            _firestore.collection('workspaces').doc(workspaceId).update({
+              'memoCount': FieldValue.increment(1),
+              'updatedAt': FieldValue.serverTimestamp(),
+            })));
+        unawaited(_writeActivity(
+          workspaceId: workspaceId,
+          memoId: memoDoc.id,
+          type: 'memo_created',
+          targetTitle: title.trim(),
+        ));
+        unawaited(NotificationService.instance.notifyWorkspaceMembers(
+          workspaceId: workspaceId,
+          title: 'Memo baru di workspace',
+          body:
+              '$authorName menambahkan "${title.trim().isEmpty ? 'Untitled memo' : title.trim()}"',
+          memoId: memoDoc.id,
+          type: 'memo_created',
+        ));
+        if (dueDate.trim().isNotEmpty) {
+          unawaited(NotificationService.instance.scheduleMemoDeadlineReminder(
             memoId: memoDoc.id,
-            type: 'memo_created',
-            targetTitle: title.trim(),
-          );
-        } catch (_) {}
+            title: title.trim(),
+            dueDate: dueDate,
+          ));
+        }
         return memoDoc.id;
       }
     } catch (_) {}
@@ -394,20 +428,29 @@ class MemoCubit extends Cubit<MemoState> {
           updateData['progress'] = progress;
         }
 
-        await _firestore
+        await _writeOfflineSafe(() => _firestore
             .collection('workspaces')
             .doc(workspaceId)
             .collection('memos')
             .doc(id)
-            .update(updateData);
-        try {
-          await _writeActivity(
-            workspaceId: workspaceId,
-            memoId: id,
-            type: 'memo_edited',
-            targetTitle: title.trim(),
-          );
-        } catch (_) {}
+            .update(updateData));
+        unawaited(_writeActivity(
+          workspaceId: workspaceId,
+          memoId: id,
+          type: 'memo_edited',
+          targetTitle: title.trim(),
+        ));
+        if (dueDate != null) {
+          if (dueDate.trim().isEmpty || status == 'done') {
+            unawaited(NotificationService.instance.cancelMemoReminder(id));
+          } else {
+            unawaited(NotificationService.instance.scheduleMemoDeadlineReminder(
+              memoId: id,
+              title: title.trim(),
+              dueDate: dueDate,
+            ));
+          }
+        }
       }
     } catch (_) {}
   }
@@ -443,7 +486,7 @@ class MemoCubit extends Cubit<MemoState> {
       if (FirebaseAuth.instance.currentUser != null &&
           workspaceId.isNotEmpty &&
           !memoId.startsWith('memo-')) {
-        await _firestore
+        await _writeOfflineSafe(() => _firestore
             .collection('workspaces')
             .doc(workspaceId)
             .collection('memos')
@@ -452,13 +495,17 @@ class MemoCubit extends Cubit<MemoState> {
           'status': newStatus,
           'meta': 'Moved just now',
           'updatedAt': FieldValue.serverTimestamp(),
-        });
+        }));
+        if (newStatus == 'done') {
+          unawaited(NotificationService.instance.cancelMemoReminder(memoId));
+        }
       }
     } catch (_) {}
   }
 
   Future<void> delete(String workspaceId, String memoId) async {
     _localMemos.removeWhere((m) => m.id == memoId);
+    unawaited(NotificationService.instance.cancelMemoReminder(memoId));
     if (state is MemoLoaded) {
       final remaining =
           (state as MemoLoaded).memos.where((m) => m.id != memoId).toList();
@@ -469,17 +516,16 @@ class MemoCubit extends Cubit<MemoState> {
       if (FirebaseAuth.instance.currentUser != null &&
           workspaceId.isNotEmpty &&
           !memoId.startsWith('memo-')) {
-        await _firestore
+        await _writeOfflineSafe(() => _firestore
             .collection('workspaces')
             .doc(workspaceId)
             .collection('memos')
             .doc(memoId)
-            .delete();
-        try {
-          await _firestore.collection('workspaces').doc(workspaceId).update({
-            'memoCount': FieldValue.increment(-1),
-          });
-        } catch (_) {}
+            .delete());
+        unawaited(_writeOfflineSafe(() =>
+            _firestore.collection('workspaces').doc(workspaceId).update({
+              'memoCount': FieldValue.increment(-1),
+            })));
       }
     } catch (_) {}
   }
@@ -505,12 +551,12 @@ class MemoCubit extends Cubit<MemoState> {
       if (FirebaseAuth.instance.currentUser != null &&
           workspaceId.isNotEmpty &&
           !memoId.startsWith('memo-')) {
-        await _firestore
+        await _writeOfflineSafe(() => _firestore
             .collection('workspaces')
             .doc(workspaceId)
             .collection('memos')
             .doc(memoId)
-            .update({'boardX': x, 'boardY': y});
+            .update({'boardX': x, 'boardY': y}));
       }
     } catch (_) {}
   }
@@ -523,7 +569,7 @@ class MemoCubit extends Cubit<MemoState> {
   }) async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
-    await _firestore
+    await _writeOfflineSafe(() => _firestore
         .collection('workspaces')
         .doc(workspaceId)
         .collection('activities')
@@ -535,7 +581,7 @@ class MemoCubit extends Cubit<MemoState> {
       'actorId': user.uid,
       'actorName': user.displayName ?? '',
       'createdAt': FieldValue.serverTimestamp(),
-    });
+    }));
   }
 
   @override

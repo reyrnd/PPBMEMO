@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/app_theme.dart';
 import '../../../core/utils/date_formatter.dart';
+import '../../../core/widgets/offline_status_widgets.dart';
 import '../models/memo.dart';
 
 class MemoCard extends StatelessWidget {
@@ -32,14 +33,23 @@ class MemoCard extends StatelessWidget {
                         fontWeight: FontWeight.w600,
                         color: Colors.black54)),
               ),
-              Icon(
-                memo.isPinned
-                    ? Icons.push_pin
-                    : (memo.isBookmarked
-                        ? Icons.bookmark_border
-                        : Icons.more_horiz),
-                size: 16,
-                color: Colors.black54,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (memo.isPendingSync) ...[
+                    const PendingSyncBadge(),
+                    const SizedBox(width: 6),
+                  ],
+                  Icon(
+                    memo.isPinned
+                        ? Icons.push_pin
+                        : (memo.isBookmarked
+                            ? Icons.bookmark_border
+                            : Icons.more_horiz),
+                    size: 16,
+                    color: Colors.black54,
+                  ),
+                ],
               ),
             ],
           ),

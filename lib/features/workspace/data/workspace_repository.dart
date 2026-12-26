@@ -1,11 +1,27 @@
+import 'dart:async';
 import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:memospace/core/connectivity/connectivity_cubit.dart';
 import 'package:memospace/features/workspace/models/workspace.dart';
 import 'package:rxdart/rxdart.dart';
 
 class WorkspaceRepository {
   final _db = FirebaseFirestore.instance;
+
+  Future<void> _writeOfflineSafe(Future<void> Function() operation) async {
+    final isOnline = await ConnectivityCubit.checkOnlineNow();
+    final future = operation();
+    if (!isOnline) {
+      unawaited(future.catchError((_) {}));
+      return;
+    }
+    try {
+      await future.timeout(const Duration(seconds: 3));
+    } on TimeoutException {
+      unawaited(future.catchError((_) {}));
+    }
+  }
 
   /// Mengembalikan user yang sedang login secara async.
   Future<User> _getUser() async {
@@ -47,10 +63,13 @@ class WorkspaceRepository {
   Future<List<Workspace>> fetchWorkspacesOnce() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return const [];
+    final isOnline = await ConnectivityCubit.checkOnlineNow();
     final snap = await _db
         .collection('workspaces')
         .where('memberIds', arrayContains: user.uid)
-        .get();
+        .get(GetOptions(
+          source: isOnline ? Source.serverAndCache : Source.cache,
+        ));
     final list = snap.docs
         .where((d) => d.data()['title'] != null)
         .map((d) => Workspace.fromDoc(d, user.uid))
@@ -122,17 +141,19 @@ class WorkspaceRepository {
       'updatedAt': FieldValue.serverTimestamp(),
     });
     batch.set(_db.collection('invites').doc(code), {'workspaceId': ref.id});
-    await batch.commit();
-    try {
-      await _writeActivity(
-        workspaceId: ref.id,
-        type: 'workspace_created',
-        targetTitle: title,
-      );
-    } catch (_) {}
+    await _writeOfflineSafe(() => batch.commit());
+    unawaited(_writeActivity(
+      workspaceId: ref.id,
+      type: 'workspace_created',
+      targetTitle: title,
+    ));
   }
 
   Future<void> joinByCode(String code) async {
+    if (!await ConnectivityCubit.checkOnlineNow()) {
+      throw Exception(
+          'Kamu sedang offline. Sambungkan internet untuk bergabung ke ruang kerja.');
+    }
     final u = await _getUser();
     final invite =
         await _db.collection('invites').doc(code.trim().toUpperCase()).get();
@@ -153,6 +174,10 @@ class WorkspaceRepository {
   }
 
   Future<void> inviteByEmail(String workspaceId, String email) async {
+    if (!await ConnectivityCubit.checkOnlineNow()) {
+      throw Exception(
+          'Kamu sedang offline. Sambungkan internet untuk mengundang anggota.');
+    }
     final users = await _db
         .collection('users')
         .where('email', isEqualTo: email.trim())
@@ -192,22 +217,22 @@ class WorkspaceRepository {
 
   Future<void> togglePin(String id, bool pin) async {
     final u = await _getUser();
-    await _db.collection('workspaces').doc(id).update({
-      'pinnedBy': pin
-          ? FieldValue.arrayUnion([u.uid])
-          : FieldValue.arrayRemove([u.uid]),
-    });
+    await _writeOfflineSafe(() => _db.collection('workspaces').doc(id).update({
+          'pinnedBy': pin
+              ? FieldValue.arrayUnion([u.uid])
+              : FieldValue.arrayRemove([u.uid]),
+        }));
   }
 
   Future<void> rename(String id, String title) =>
-      _db.collection('workspaces').doc(id).update({'title': title});
+      _writeOfflineSafe(() => _db.collection('workspaces').doc(id).update({'title': title}));
 
   Future<void> leave(String id) async {
     final u = await _getUser();
-    await _db.collection('workspaces').doc(id).update({
-      'memberIds': FieldValue.arrayRemove([u.uid]),
-      'members.${u.uid}': FieldValue.delete(),
-    });
+    await _writeOfflineSafe(() => _db.collection('workspaces').doc(id).update({
+          'memberIds': FieldValue.arrayRemove([u.uid]),
+          'members.${u.uid}': FieldValue.delete(),
+        }));
   }
 
   Future<void> delete(String wsId) async {
@@ -232,7 +257,7 @@ class WorkspaceRepository {
   }) async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
-    await _db
+    await _writeOfflineSafe(() => _db
         .collection('workspaces')
         .doc(workspaceId)
         .collection('activities')
@@ -242,6 +267,6 @@ class WorkspaceRepository {
       'actorId': user.uid,
       'actorName': user.displayName ?? '',
       'createdAt': FieldValue.serverTimestamp(),
-    });
+    }));
   }
 }

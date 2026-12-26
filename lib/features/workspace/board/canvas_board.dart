@@ -18,6 +18,7 @@ class CanvasBoard extends StatefulWidget {
   final List<Memo> memos;
   final void Function(Memo memo, Offset position)? onMemoMoved;
   final ValueChanged<Memo>? onMemoTap;
+  final bool isFullScreen;
 
   const CanvasBoard({
     super.key,
@@ -26,6 +27,7 @@ class CanvasBoard extends StatefulWidget {
     required this.memos,
     this.onMemoMoved,
     this.onMemoTap,
+    this.isFullScreen = false,
   });
 
   @override
@@ -118,18 +120,23 @@ class _CanvasBoardState extends State<CanvasBoard> {
     if (items.isEmpty) return;
     final minX = items.map((e) => e.position.dx).reduce(math.min);
     final minY = items.map((e) => e.position.dy).reduce(math.min);
-    final maxX = items.map((e) => e.position.dx + 190).reduce(math.max);
+    final maxX = items.map((e) => e.position.dx + 198).reduce(math.max);
     final maxY = items.map((e) => e.position.dy + 175).reduce(math.max);
     final contentW = (maxX - minX).clamp(200.0, 2000.0);
     final contentH = (maxY - minY).clamp(200.0, 2000.0);
+    final viewport = MediaQuery.of(context).size;
+    final viewW = widget.isFullScreen ? viewport.width - 32 : 340.0;
+    final viewH = widget.isFullScreen ? viewport.height - 160 : 460.0;
     final nextScale =
-        math.min(320.0 / contentW, 410.0 / contentH).clamp(0.5, 1.0);
+        math.min((viewW - 20) / contentW, (viewH - 40) / contentH).clamp(0.5, 1.0);
 
     setState(() {
       _scale = nextScale;
       _panOffset = Offset(
-        (340 - contentW * nextScale) / 2 - minX * nextScale,
-        (460 - contentH * nextScale) / 2 - minY * nextScale,
+        (viewW - contentW * nextScale) / 2 - minX * nextScale +
+            (widget.isFullScreen ? 16 : 0),
+        (viewH - contentH * nextScale) / 2 - minY * nextScale +
+            (widget.isFullScreen ? 80 : 0),
       );
     });
   }
@@ -1170,14 +1177,21 @@ class _CanvasBoardState extends State<CanvasBoard> {
   @override
   Widget build(BuildContext context) {
     final items = _allCanvasItems();
+    final mediaPadding = MediaQuery.of(context).padding;
+    final topHintOffset =
+        widget.isFullScreen ? mediaPadding.top + 70.0 : 14.0;
+    final bottomControlsOffset =
+        widget.isFullScreen ? mediaPadding.bottom + 18.0 : 14.0;
 
     return Container(
-      height: 500,
+      height: widget.isFullScreen ? double.infinity : 500,
+      width: double.infinity,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(28),
-        boxShadow: const [AppTheme.shadowSoft],
+        borderRadius:
+            widget.isFullScreen ? BorderRadius.zero : BorderRadius.circular(28),
+        boxShadow: widget.isFullScreen ? null : const [AppTheme.shadowSoft],
       ),
       child: Stack(
         children: [
@@ -1267,7 +1281,7 @@ class _CanvasBoardState extends State<CanvasBoard> {
           // Top-left floating badge: "Drag empty space to pan"
           Positioned(
             left: 14,
-            top: 14,
+            top: topHintOffset,
             child: IgnorePointer(
               child: Container(
                 padding: const EdgeInsets.symmetric(
@@ -1305,7 +1319,7 @@ class _CanvasBoardState extends State<CanvasBoard> {
           // Bottom-left floating button: "+ Add memo"
           Positioned(
             left: 14,
-            bottom: 14,
+            bottom: bottomControlsOffset,
             child: GestureDetector(
               onTap: _showCanvasMenuSheet,
               child: Container(
@@ -1340,7 +1354,7 @@ class _CanvasBoardState extends State<CanvasBoard> {
           // Bottom-right floating dark zoom controls
           Positioned(
             right: 14,
-            bottom: 14,
+            bottom: bottomControlsOffset,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
               decoration: BoxDecoration(

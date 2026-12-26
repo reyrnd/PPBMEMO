@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../../../core/app_theme.dart';
 import '../../../core/utils/date_formatter.dart';
 import '../../../core/widgets/app_bottom_sheet.dart';
+import '../../../core/widgets/confirm_dialog.dart';
 import '../../activity/data/activity_repository.dart';
 import '../../activity/models/activity.dart';
 import '../../activity/screens/activity_screen.dart';
@@ -27,30 +28,120 @@ class WorkspaceDetailScreen extends StatefulWidget {
 
 class _WorkspaceDetailScreenState extends State<WorkspaceDetailScreen> {
   String _activeTab = 'Overview';
+  WorkspaceBoardType _selectedBoard = WorkspaceBoardType.kanban;
+
+  bool get _isFullScreenCanvas =>
+      _activeTab != 'Overview' && _selectedBoard == WorkspaceBoardType.canvas;
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppTheme.canvas,
-      body: SafeArea(
-        child: BlocBuilder<MemoCubit, MemoState>(
-          builder: (context, state) {
-            final workspaceMemos = state is MemoLoaded
-                ? state.memos
-                    .where((memo) => memo.workspaceId == widget.workspace.id)
-                    .toList()
-                : <Memo>[];
-            final isLoading = state is MemoLoading;
-            final totalFiles = workspaceMemos.fold<int>(
-              0,
-              (sum, m) => sum + m.attachments.length,
-            );
-            final totalChecklistTasks = workspaceMemos.fold<int>(
-              0,
-              (sum, m) => sum + m.checklist.length,
-            );
+    return BlocBuilder<MemoCubit, MemoState>(
+      builder: (context, state) {
+        final workspaceMemos = state is MemoLoaded
+            ? state.memos
+                .where((memo) => memo.workspaceId == widget.workspace.id)
+                .toList()
+            : <Memo>[];
+        final isLoading = state is MemoLoading;
+        final totalFiles = workspaceMemos.fold<int>(
+          0,
+          (sum, m) => sum + m.attachments.length,
+        );
+        final totalChecklistTasks = workspaceMemos.fold<int>(
+          0,
+          (sum, m) => sum + m.checklist.length,
+        );
 
-            return RefreshIndicator(
+        // Mode Fullscreen otomatis saat membuka Canvas, dengan relokasi tombol Kanban/Canvas mengambang di atas
+        if (_isFullScreenCanvas) {
+          final topPadding = MediaQuery.of(context).padding.top;
+          return Scaffold(
+            backgroundColor: Colors.white,
+            body: Stack(
+              children: [
+                Positioned.fill(
+                  child: CanvasBoard(
+                    workspaceId: widget.workspace.id,
+                    workspaceName: widget.workspace.title,
+                    memos: workspaceMemos,
+                    isFullScreen: true,
+                    onMemoMoved: (memo, position) =>
+                        context.read<MemoCubit>().updateMemoPosition(
+                              widget.workspace.id,
+                              memo.id,
+                              position.dx,
+                              position.dy,
+                            ),
+                    onMemoTap: _openMemo,
+                  ),
+                ),
+                // Floating Top Bar: tombol kembali + nama workspace + relokasi switcher Kanban/Canvas
+                Positioned(
+                  top: topPadding + 10,
+                  left: 14,
+                  right: 14,
+                  child: Row(
+                    children: [
+                      GestureDetector(
+                        onTap: () => Navigator.pop(context),
+                        child: Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.94),
+                            shape: BoxShape.circle,
+                            boxShadow: const [AppTheme.shadowCard],
+                          ),
+                          child: const Icon(
+                            Icons.arrow_back_rounded,
+                            color: AppTheme.ink,
+                            size: 19,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 9,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.92),
+                            borderRadius: BorderRadius.circular(20),
+                            boxShadow: const [AppTheme.shadowSoft],
+                          ),
+                          child: Text(
+                            widget.workspace.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              color: AppTheme.ink,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      BoardTypeSwitcher(
+                        selectedBoard: _selectedBoard,
+                        elevated: true,
+                        onChanged: (next) =>
+                            setState(() => _selectedBoard = next),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+
+        return Scaffold(
+          backgroundColor: AppTheme.canvas,
+          body: SafeArea(
+            child: RefreshIndicator(
               color: AppTheme.ink,
               backgroundColor: Colors.white,
               onRefresh: () async {
@@ -65,71 +156,74 @@ class _WorkspaceDetailScreenState extends State<WorkspaceDetailScreen> {
                 ),
                 padding: const EdgeInsets.symmetric(horizontal: 20.0),
                 child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const SizedBox(height: 16),
-                  _buildTopNavBar(widget.workspace),
-                  const SizedBox(height: 20),
-                  _buildWorkspaceInfoCard(widget.workspace),
-                  const SizedBox(height: 16),
-                  _buildStatsGrid(
-                    workspaceMemos.length,
-                    totalFiles,
-                    totalChecklistTasks,
-                    isLoading,
-                  ),
-                  const SizedBox(height: 20),
-                  _buildSegmentedTab(),
-                  const SizedBox(height: 24),
-                  if (_activeTab == 'Overview') ...[
-                    _buildSectionTitle(
-                      'Members',
-                      actionText: 'View all',
-                      onAction: () {},
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SizedBox(height: 16),
+                    _buildTopNavBar(widget.workspace),
+                    const SizedBox(height: 20),
+                    _buildWorkspaceInfoCard(widget.workspace),
+                    const SizedBox(height: 16),
+                    _buildStatsGrid(
+                      workspaceMemos.length,
+                      totalFiles,
+                      totalChecklistTasks,
+                      isLoading,
                     ),
-                    const SizedBox(height: 12),
-                    _buildMembersList(widget.workspace),
+                    const SizedBox(height: 20),
+                    _buildSegmentedTab(),
                     const SizedBox(height: 24),
-                    _buildSectionTitle(
-                      'Recent activity',
-                      actionText: 'View all',
-                      onAction: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => const ActivityScreen()),
+                    if (_activeTab == 'Overview') ...[
+                      _buildSectionTitle(
+                        'Members',
+                        actionText: 'View all',
+                        onAction: () {},
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    _buildActivityList(widget.workspace),
-                  ] else ...[
-                    BoardView(
-                      canvasBoard: CanvasBoard(
-                        workspaceId: widget.workspace.id,
-                        workspaceName: widget.workspace.title,
-                        memos: workspaceMemos,
-                        onMemoMoved: (memo, position) =>
-                            context.read<MemoCubit>().updateMemoPosition(
-                                  widget.workspace.id,
-                                  memo.id,
-                                  position.dx,
-                                  position.dy,
-                                ),
-                        onMemoTap: _openMemo,
+                      const SizedBox(height: 12),
+                      _buildMembersList(widget.workspace),
+                      const SizedBox(height: 24),
+                      _buildSectionTitle(
+                        'Recent activity',
+                        actionText: 'View all',
+                        onAction: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                              builder: (_) => const ActivityScreen()),
+                        ),
                       ),
-                      kanbanBoard: KanbanBoard(
-                        workspaceId: widget.workspace.id,
-                        workspaceName: widget.workspace.title,
+                      const SizedBox(height: 12),
+                      _buildActivityList(widget.workspace),
+                    ] else ...[
+                      BoardView(
+                        selectedBoard: _selectedBoard,
+                        onBoardChanged: (next) =>
+                            setState(() => _selectedBoard = next),
+                        canvasBoard: CanvasBoard(
+                          workspaceId: widget.workspace.id,
+                          workspaceName: widget.workspace.title,
+                          memos: workspaceMemos,
+                          onMemoMoved: (memo, position) =>
+                              context.read<MemoCubit>().updateMemoPosition(
+                                    widget.workspace.id,
+                                    memo.id,
+                                    position.dx,
+                                    position.dy,
+                                  ),
+                          onMemoTap: _openMemo,
+                        ),
+                        kanbanBoard: KanbanBoard(
+                          workspaceId: widget.workspace.id,
+                          workspaceName: widget.workspace.title,
+                        ),
                       ),
-                    ),
+                    ],
+                    const SizedBox(height: 32),
                   ],
-                  const SizedBox(height: 32),
-                ],
+                ),
               ),
-              ),
-            );
-          },
-        ),
-      ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -286,6 +380,15 @@ class _WorkspaceDetailScreenState extends State<WorkspaceDetailScreen> {
                 isDestructive: true,
                 onTap: () async {
                   Navigator.pop(ctx);
+                  final confirmed = await showConfirmDialog(
+                    context: context,
+                    title: 'Keluar dari workspace?',
+                    message:
+                        'Kamu tidak akan lagi memiliki akses ke memo di "${workspace.title}" kecuali diundang kembali.',
+                    confirmLabel: 'Ya, keluar',
+                    icon: Icons.logout_rounded,
+                  );
+                  if (!confirmed || !mounted) return;
                   await context.read<WorkspaceCubit>().leave(workspace.id);
                   if (!mounted) return;
                   Navigator.pop(context);

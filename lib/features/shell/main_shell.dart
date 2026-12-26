@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../core/app_theme.dart';
+import '../../core/widgets/offline_status_widgets.dart';
+import '../../services/notification_service.dart';
 import '../home/screens/home_screen.dart';
 import '../library/screens/library_screen.dart';
 import '../memo/cubit/memo_cubit.dart';
@@ -100,6 +102,10 @@ class _MainShellState extends State<MainShell> {
       if (!_seenTeammateMemoIds.contains(m.id)) {
         _seenTeammateMemoIds.add(m.id);
         _showTopToast(m);
+        unawaited(NotificationService.instance.showLocalNotification(
+          title: 'Memo baru dari ${m.authorName.isEmpty ? 'teman tim' : m.authorName}',
+          body: m.title.isEmpty ? 'Untitled memo' : m.title,
+        ));
         break;
       }
     }
@@ -138,9 +144,16 @@ class _MainShellState extends State<MainShell> {
             children: [
               Padding(
                 padding: const EdgeInsets.only(bottom: 78.0),
-                child: IndexedStack(
-                  index: _currentIndex,
-                  children: _pages,
+                child: Column(
+                  children: [
+                    const OfflineStatusBanner(),
+                    Expanded(
+                      child: IndexedStack(
+                        index: _currentIndex,
+                        children: _pages,
+                      ),
+                    ),
+                  ],
                 ),
               ),
 

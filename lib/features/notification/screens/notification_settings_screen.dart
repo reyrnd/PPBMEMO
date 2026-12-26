@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/app_theme.dart';
+import '../../../services/notification_service.dart';
 
 class NotificationSettingsScreen extends StatefulWidget {
   const NotificationSettingsScreen({super.key});
@@ -68,6 +69,41 @@ class _NotificationSettingsScreenState
                       isLast: true,
                     ),
                   ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              // Tombol tes notifikasi lokal langsung ke sistem HP
+              SizedBox(
+                width: double.infinity,
+                height: 44,
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    await NotificationService.instance.showLocalNotification(
+                      title: 'MemoSpace Notification Aktif',
+                      body:
+                          'Notifikasi HP kamu siap menerima update tim & pengingat deadline.',
+                    );
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Notifikasi tes dikirim ke perangkat.'),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.notifications_active_outlined, size: 17),
+                  label: const Text(
+                    'Kirim tes notifikasi ke HP',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppTheme.ink,
+                    side: const BorderSide(color: AppTheme.line),
+                    backgroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                  ),
                 ),
               ),
               const Spacer(),
