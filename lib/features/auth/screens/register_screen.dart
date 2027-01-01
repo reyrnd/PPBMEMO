@@ -84,10 +84,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
         MaterialPageRoute(builder: (_) => const MainShell()),
         (route) => false,
       );
-    } on Exception catch (e) {
-      setState(
-        () => _errorMessage = e.toString().replaceFirst('Exception: ', ''),
-      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _errorMessage = AuthService.friendlyError(e));
+      }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }

@@ -49,6 +49,22 @@ class Workspace {
     return false;
   }
 
+  /// Mengembalikan peran aktif user di workspace ini: Owner, Editor, atau Viewer.
+  MemberRole roleOf(String? uid) {
+    if (isOwnedBy(uid)) return MemberRole.owner;
+    if (uid == null || uid.isEmpty) return MemberRole.editor;
+    for (final m in members) {
+      if (m.userId == uid) return m.role;
+    }
+    return MemberRole.editor;
+  }
+
+  /// Owner & Editor boleh membuat/mengedit memo, Kanban, dan Canvas. Viewer hanya baca.
+  bool canEdit(String? uid) => roleOf(uid) != MemberRole.viewer;
+
+  /// Hanya Owner yang boleh mengubah peran anggota atau mengeluarkan anggota.
+  bool canManageMembers(String? uid) => isOwnedBy(uid);
+
   Workspace copyWith({
     String? id,
     String? category,
@@ -136,9 +152,7 @@ class Workspace {
           userId: e.key,
           name: name,
           initials: memberData['initials'] as String? ?? initials,
-          role: memberData['role'] == 'owner'
-              ? MemberRole.owner
-              : MemberRole.member,
+          role: MemberRoleX.fromString(memberData['role'] as String?),
         );
       }).toList(),
     );

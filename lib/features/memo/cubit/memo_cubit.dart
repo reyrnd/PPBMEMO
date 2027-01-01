@@ -29,6 +29,31 @@ class MemoCubit extends Cubit<MemoState> {
 
   MemoCubit() : super(MemoLoaded(const []));
 
+  /// Menjaga total payload lampiran tetap aman di bawah batas 1 MiB dokumen Firestore
+  /// (~720 KB anggaran aman) agar penyimpanan saat jaringan lambat/offline tidak gagal.
+  List<Map<String, dynamic>> _sanitizeAttachmentsForFirestore(
+    List<Map<String, dynamic>> rawAttachments,
+  ) {
+    const maxTotalChars = 720 * 1024;
+    int usedChars = 0;
+    final sanitized = <Map<String, dynamic>>[];
+
+    for (final item in rawAttachments) {
+      final copy = Map<String, dynamic>.from(item);
+      final dataUrl = copy['dataUrl'] as String?;
+      if (dataUrl != null && dataUrl.isNotEmpty) {
+        if (usedChars + dataUrl.length <= maxTotalChars) {
+          usedChars += dataUrl.length;
+        } else {
+          // Lepas preview inline jika total dokumen mendekati batas 1 MiB Firestore, metadata tetap aman
+          copy.remove('dataUrl');
+        }
+      }
+      sanitized.add(copy);
+    }
+    return sanitized;
+  }
+
   /// Menjalankan operasi tulis Firestore secara aman saat offline.
   /// Saat offline, Firestore tetap menyimpan ke cache lokal & antrean sinkronisasi,
   /// namun Future-nya baru selesai ketika server mengonfirmasi — jadi kita tidak
@@ -263,7 +288,7 @@ class MemoCubit extends Cubit<MemoState> {
           'assignee': resolvedAssignee,
           'assigneeTone': resolvedTone,
           'assignees': resolvedAssignees,
-          'attachments': attachments,
+          'attachments': _sanitizeAttachmentsForFirestore(attachments),
           'checklist': checklist,
           'createdAt': FieldValue.serverTimestamp(),
           'updatedAt': FieldValue.serverTimestamp(),
@@ -422,7 +447,10 @@ class MemoCubit extends Cubit<MemoState> {
         if (assignee != null) updateData['assignee'] = assignee;
         if (assigneeTone != null) updateData['assigneeTone'] = assigneeTone;
         if (assignees != null) updateData['assignees'] = assignees;
-        if (attachments != null) updateData['attachments'] = attachments;
+        if (attachments != null) {
+          updateData['attachments'] =
+              _sanitizeAttachmentsForFirestore(attachments);
+        }
         if (checklist != null) {
           updateData['checklist'] = checklist;
           updateData['progress'] = progress;

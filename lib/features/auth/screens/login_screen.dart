@@ -31,13 +31,12 @@ class _LoginScreenState extends State<LoginScreen> {
     final email = _emailController.text.trim();
     final password = _passwordController.text;
 
-    if (email.isEmpty || !email.contains('@')) {
-      setState(() => _errorMessage = 'Please enter a valid email address.');
+    if (email.isEmpty || !email.contains('@') || !email.contains('.')) {
+      setState(() => _errorMessage = 'Masukkan alamat email yang valid.');
       return;
     }
     if (password.isEmpty || password.length < 6) {
-      setState(
-          () => _errorMessage = 'Password must be at least 6 characters.');
+      setState(() => _errorMessage = 'Kata sandi minimal 6 karakter.');
       return;
     }
 
@@ -52,9 +51,10 @@ class _LoginScreenState extends State<LoginScreen> {
         MaterialPageRoute(builder: (_) => const MainShell()),
         (route) => false,
       );
-    } on Exception catch (e) {
-      setState(
-          () => _errorMessage = e.toString().replaceFirst('Exception: ', ''));
+    } catch (e) {
+      if (mounted) {
+        setState(() => _errorMessage = AuthService.friendlyError(e));
+      }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -91,24 +91,206 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _sendPasswordReset() async {
-    final email = _emailController.text.trim();
-    if (email.isEmpty || !email.contains('@')) {
+    final resetEmailController =
+        TextEditingController(text: _emailController.text.trim());
+    String? dialogError;
+    bool isSending = false;
+
+    final sentEmail = await showDialog<String>(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (dialogCtx, setDialogState) => AlertDialog(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          contentPadding: const EdgeInsets.fromLTRB(22, 22, 22, 16),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: const BoxDecoration(
+                  color: AppTheme.peach,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.lock_reset_rounded,
+                  size: 22,
+                  color: AppTheme.caramel,
+                ),
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                'Lupa kata sandi?',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: AppTheme.ink,
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Masukkan email akun kamu. Kami akan mengirimkan tautan pemulihan kata sandi ke email tersebut.',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: AppTheme.muted,
+                  height: 1.5,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: AppTheme.surface,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: AppTheme.line),
+                ),
+                child: TextField(
+                  controller: resetEmailController,
+                  keyboardType: TextInputType.emailAddress,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.ink,
+                  ),
+                  decoration: const InputDecoration(
+                    hintText: 'contoh@email.com',
+                    hintStyle: TextStyle(color: AppTheme.faint, fontSize: 13),
+                    border: InputBorder.none,
+                    isDense: true,
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+              ),
+              if (dialogError != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppTheme.dangerSoft,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    dialogError!,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.danger,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: isSending
+                          ? null
+                          : () => Navigator.pop(dialogCtx),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.ink,
+                        side: const BorderSide(color: AppTheme.line),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                      ),
+                      child: const Text(
+                        'Batal',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: isSending
+                          ? null
+                          : () async {
+                              final targetEmail =
+                                  resetEmailController.text.trim();
+                              if (targetEmail.isEmpty ||
+                                  !targetEmail.contains('@') ||
+                                  !targetEmail.contains('.')) {
+                                setDialogState(() => dialogError =
+                                    'Masukkan alamat email yang valid.');
+                                return;
+                              }
+                              setDialogState(() {
+                                isSending = true;
+                                dialogError = null;
+                              });
+                              try {
+                                await _authService
+                                    .sendPasswordReset(targetEmail);
+                                if (dialogCtx.mounted) {
+                                  Navigator.pop(dialogCtx, targetEmail);
+                                }
+                              } catch (e) {
+                                setDialogState(() {
+                                  isSending = false;
+                                  dialogError = AuthService.friendlyError(e);
+                                });
+                              }
+                            },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.ink,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                      ),
+                      child: isSending
+                          ? const SizedBox.square(
+                              dimension: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Text(
+                              'Kirim tautan',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    resetEmailController.dispose();
+
+    if (sentEmail != null && mounted) {
+      _emailController.text = sentEmail;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Please enter your email address first.')),
-      );
-      return;
-    }
-    try {
-      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Password reset email sent to $email.')),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error: $e')),
+        SnackBar(
+          content: Text(
+            'Tautan reset kata sandi dikirim ke $sentEmail. Periksa kotak masuk atau folder Spam.',
+          ),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppTheme.olive,
+        ),
       );
     }
   }

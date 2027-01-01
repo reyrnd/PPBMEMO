@@ -15,6 +15,53 @@ String _formatBytes(int bytes) {
   return '${mb.toStringAsFixed(1)} MB';
 }
 
+/// Kompresi otomatis gambar di Web memakai Canvas (maks 720px, target <= 180 KB)
+/// agar aman disimpan ke Firestore tanpa melebihi batas dokumen 1 MiB.
+Future<({String dataUrl, int approxBytes, bool wasCompressed})?>
+    _compressImageDataUrlWeb(String rawDataUrl, int originalSizeBytes) async {
+  final completer =
+      Completer<({String dataUrl, int approxBytes, bool wasCompressed})?>();
+  final img = html.ImageElement();
+  img.onLoad.listen((_) {
+    try {
+      final origW = img.naturalWidth > 0 ? img.naturalWidth : 720;
+      final origH = img.naturalHeight > 0 ? img.naturalHeight : 480;
+      final largest = origW > origH ? origW : origH;
+      final ratio = largest > 720 ? 720.0 / largest : 1.0;
+      final targetW = (origW * ratio).round().clamp(1, 720);
+      final targetH = (origH * ratio).round().clamp(1, 720);
+
+      final canvas = html.CanvasElement(width: targetW, height: targetH);
+      canvas.context2D.drawImageScaled(img, 0, 0, targetW, targetH);
+
+      String bestUrl = canvas.toDataUrl('image/jpeg', 0.78);
+      int approx = (bestUrl.length * 0.75).round();
+      for (final q in const [0.78, 0.62, 0.48, 0.36]) {
+        bestUrl = canvas.toDataUrl('image/jpeg', q);
+        approx = (bestUrl.length * 0.75).round();
+        if (approx <= 180 * 1024) break;
+      }
+      if (!completer.isCompleted) {
+        completer.complete((
+          dataUrl: bestUrl,
+          approxBytes: approx,
+          wasCompressed: approx < originalSizeBytes || ratio < 1.0,
+        ));
+      }
+    } catch (_) {
+      if (!completer.isCompleted) completer.complete(null);
+    }
+  });
+  img.onError.listen((_) {
+    if (!completer.isCompleted) completer.complete(null);
+  });
+  img.src = rawDataUrl;
+  return completer.future.timeout(
+    const Duration(seconds: 6),
+    onTimeout: () => null,
+  );
+}
+
 Future<stub.PickedAttachmentFile?> pickAttachmentFromDevice({
   required BuildContext context,
   required String type,
@@ -63,21 +110,38 @@ Future<stub.PickedAttachmentFile?> pickAttachmentFromDevice({
     final file = files.first;
     final sizeLabel = _formatBytes(file.size);
 
-    if (type == 'Photo' && file.size < 2500 * 1024) {
+    if (type == 'Photo') {
       final reader = html.FileReader();
-      reader.onLoadEnd.listen((_) {
-        if (!completed) {
-          completed = true;
-          uploadInput.remove();
-          completer.complete(
-            stub.PickedAttachmentFile(
-              name: file.name,
-              sizeLabel: sizeLabel,
-              type: type,
-              dataUrl: reader.result as String?,
-            ),
-          );
+      reader.onLoadEnd.listen((_) async {
+        if (completed) return;
+        completed = true;
+        uploadInput.remove();
+        final rawResult = reader.result as String?;
+        if (rawResult != null && rawResult.isNotEmpty) {
+          final compressed = await _compressImageDataUrlWeb(rawResult, file.size);
+          if (compressed != null) {
+            final label = _formatBytes(compressed.approxBytes);
+            completer.complete(
+              stub.PickedAttachmentFile(
+                name: file.name,
+                sizeLabel: compressed.wasCompressed
+                    ? '$label (terkompresi)'
+                    : label,
+                type: type,
+                dataUrl: compressed.dataUrl,
+                wasCompressed: compressed.wasCompressed,
+              ),
+            );
+            return;
+          }
         }
+        completer.complete(
+          stub.PickedAttachmentFile(
+            name: file.name,
+            sizeLabel: sizeLabel,
+            type: type,
+          ),
+        );
       });
       reader.onError.listen((_) {
         if (!completed) {
@@ -232,11 +296,22 @@ Future<stub.PickedAttachmentFile?> captureFromCamera({
   });
 
   captureBtn.onClick.listen((_) {
-    final w = video.videoWidth > 0 ? video.videoWidth : 640;
-    final h = video.videoHeight > 0 ? video.videoHeight : 480;
+    final rawW = video.videoWidth > 0 ? video.videoWidth : 640;
+    final rawH = video.videoHeight > 0 ? video.videoHeight : 480;
+    final largest = rawW > rawH ? rawW : rawH;
+    final ratio = largest > 720 ? 720.0 / largest : 1.0;
+    final w = (rawW * ratio).round().clamp(1, 720);
+    final h = (rawH * ratio).round().clamp(1, 720);
     final canvas = html.CanvasElement(width: w, height: h);
     canvas.context2D.drawImageScaled(video, 0, 0, w, h);
-    final dataUrl = canvas.toDataUrl('image/jpeg', 0.82);
+
+    String dataUrl = canvas.toDataUrl('image/jpeg', 0.76);
+    int approxBytes = (dataUrl.length * 0.75).round();
+    for (final q in const [0.76, 0.60, 0.45]) {
+      dataUrl = canvas.toDataUrl('image/jpeg', q);
+      approxBytes = (dataUrl.length * 0.75).round();
+      if (approxBytes <= 180 * 1024) break;
+    }
 
     stopStream();
     overlay.remove();
@@ -247,15 +322,15 @@ Future<stub.PickedAttachmentFile?> captureFromCamera({
     final fileName = type == 'Video'
         ? 'Camera_Video_$timeCode.mp4'
         : 'Camera_Photo_$timeCode.jpg';
-    final approxBytes = (dataUrl.length * 0.75).round();
 
     if (!completer.isCompleted) {
       completer.complete(
         stub.PickedAttachmentFile(
           name: fileName,
-          sizeLabel: _formatBytes(approxBytes),
+          sizeLabel: '${_formatBytes(approxBytes)} (terkompresi)',
           type: type,
           dataUrl: dataUrl,
+          wasCompressed: true,
         ),
       );
     }

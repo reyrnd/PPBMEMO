@@ -19,6 +19,7 @@ class CanvasBoard extends StatefulWidget {
   final void Function(Memo memo, Offset position)? onMemoMoved;
   final ValueChanged<Memo>? onMemoTap;
   final bool isFullScreen;
+  final bool canEdit;
 
   const CanvasBoard({
     super.key,
@@ -28,6 +29,7 @@ class CanvasBoard extends StatefulWidget {
     this.onMemoMoved,
     this.onMemoTap,
     this.isFullScreen = false,
+    this.canEdit = true,
   });
 
   @override
@@ -1252,20 +1254,25 @@ class _CanvasBoardState extends State<CanvasBoard> {
                           scale: _scale,
                           alignment: Alignment.topLeft,
                           child: GestureDetector(
-                            onPanUpdate: (details) {
-                              setState(() {
-                                final nextPos =
-                                    item.position + details.delta / _scale;
-                                item.position = nextPos;
-                                _memoPositions[item.id] = nextPos;
-                              });
-                            },
-                            onPanEnd: (_) {
-                              final pos = _memoPositions[item.id];
-                              if (pos != null) {
-                                widget.onMemoMoved?.call(item.sourceMemo, pos);
-                              }
-                            },
+                            onPanUpdate: widget.canEdit
+                                ? (details) {
+                                    setState(() {
+                                      final nextPos = item.position +
+                                          details.delta / _scale;
+                                      item.position = nextPos;
+                                      _memoPositions[item.id] = nextPos;
+                                    });
+                                  }
+                                : null,
+                            onPanEnd: widget.canEdit
+                                ? (_) {
+                                    final pos = _memoPositions[item.id];
+                                    if (pos != null) {
+                                      widget.onMemoMoved
+                                          ?.call(item.sourceMemo, pos);
+                                    }
+                                  }
+                                : null,
                             onTap: () => widget.onMemoTap?.call(item.sourceMemo),
                             child: _buildStickyCard(item),
                           ),
@@ -1316,40 +1323,41 @@ class _CanvasBoardState extends State<CanvasBoard> {
             ),
           ),
 
-          // Bottom-left floating button: "+ Add memo"
-          Positioned(
-            left: 14,
-            bottom: bottomControlsOffset,
-            child: GestureDetector(
-              onTap: _showCanvasMenuSheet,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(24),
-                  boxShadow: const [AppTheme.shadowCard],
-                ),
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.add_rounded, size: 14, color: AppTheme.ink),
-                    SizedBox(width: 5),
-                    Text(
-                      'Add memo',
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.ink,
+          // Bottom-left floating button: "+ Add memo" (hanya untuk Owner/Editor)
+          if (widget.canEdit)
+            Positioned(
+              left: 14,
+              bottom: bottomControlsOffset,
+              child: GestureDetector(
+                onTap: _showCanvasMenuSheet,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(24),
+                    boxShadow: const [AppTheme.shadowCard],
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.add_rounded, size: 14, color: AppTheme.ink),
+                      SizedBox(width: 5),
+                      Text(
+                        'Add memo',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.ink,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
 
           // Bottom-right floating dark zoom controls
           Positioned(

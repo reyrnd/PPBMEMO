@@ -80,7 +80,7 @@ class NotificationService {
     );
 
     try {
-      await _localNotifications.initialize(settings: initSettings);
+      await _localNotifications.initialize(initSettings);
 
       const channel = AndroidNotificationChannel(
         _channelId,
@@ -195,10 +195,10 @@ class NotificationService {
       );
       final id = DateTime.now().millisecondsSinceEpoch.remainder(100000);
       await _localNotifications.show(
-        id: id,
-        title: title,
-        body: body,
-        notificationDetails: details,
+        id,
+        title,
+        body,
+        details,
         payload: payload,
       );
     } catch (e) {
@@ -249,11 +249,11 @@ class NotificationService {
       );
 
       await _localNotifications.zonedSchedule(
-        id: notifId,
-        title: 'Pengingat Deadline Memo',
-        body: '"${title.isEmpty ? 'Untitled memo' : title}" jatuh tempo hari ini!',
-        scheduledDate: tzScheduled,
-        notificationDetails: details,
+        notifId,
+        'Pengingat Deadline Memo',
+        '"${title.isEmpty ? 'Untitled memo' : title}" jatuh tempo hari ini!',
+        tzScheduled,
+        details,
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
         payload: jsonEncode({'type': 'deadline_reminder', 'memoId': memoId}),
       );
@@ -267,7 +267,7 @@ class NotificationService {
     if (kIsWeb || memoId.isEmpty) return;
     try {
       final notifId = memoId.hashCode.abs() % 1000000;
-      await _localNotifications.cancel(id: notifId);
+      await _localNotifications.cancel(notifId);
     } catch (_) {}
   }
 

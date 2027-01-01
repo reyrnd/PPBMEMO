@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:memospace/features/workspace/data/workspace_repository.dart';
 import 'package:memospace/features/workspace/models/workspace.dart';
+import 'package:memospace/features/workspace/models/workspace_member.dart';
 
 class WorkspaceCubit extends Cubit<List<Workspace>> {
   final WorkspaceRepository _repo;
@@ -48,4 +49,14 @@ class WorkspaceCubit extends Cubit<List<Workspace>> {
   Future<void> rename(String id, String title) => _repo.rename(id, title);
   Future<void> leave(String id) => _repo.leave(id);
   Future<void> deleteWorkspace(String id) => _repo.delete(id);
+
+  Future<void> updateMemberRole(
+    String workspaceId,
+    String memberUid,
+    MemberRole newRole,
+  ) =>
+      _repo.updateMemberRole(workspaceId, memberUid, newRole);
+
+  Future<void> removeMember(String workspaceId, String memberUid) =>
+      _repo.removeMember(workspaceId, memberUid);
 }

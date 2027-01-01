@@ -364,6 +364,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             onTap: () => showAccountSettingsSheet(
               context: context,
               onLogout: _logout,
+              onProfileUpdated: () => setState(() {}),
             ),
           ),
           // 2. Notifications -> Bottom Sheet

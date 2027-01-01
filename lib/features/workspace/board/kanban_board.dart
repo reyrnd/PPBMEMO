@@ -13,11 +13,13 @@ import '../cubit/workspace_cubit.dart';
 class KanbanBoard extends StatefulWidget {
   final String workspaceId;
   final String workspaceName;
+  final bool canEdit;
 
   const KanbanBoard({
     super.key,
     this.workspaceId = 'design-system',
     this.workspaceName = 'Design System',
+    this.canEdit = true,
   });
 
   @override
@@ -70,6 +72,7 @@ class _KanbanBoardState extends State<KanbanBoard> {
   }
 
   void _moveCardToColumn(Memo memo, String targetColumnId) {
+    if (!widget.canEdit) return;
     final currentStatus = _normalizeStatus(memo);
     if (currentStatus == targetColumnId) return;
 
@@ -167,6 +170,7 @@ class _KanbanBoardState extends State<KanbanBoard> {
   }
 
   bool _canEditMemo(Memo memo) {
+    if (!widget.canEdit) return false;
     final currentUser = FirebaseAuth.instance.currentUser;
     final currentUid = currentUser?.uid ?? 'demo-naya';
     return memo.authorId.isEmpty ||
@@ -175,6 +179,15 @@ class _KanbanBoardState extends State<KanbanBoard> {
   }
 
   void _openTaskFormSheet(String columnId, {Memo? existingMemo}) {
+    if (!widget.canEdit) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Akun kamu berperan sebagai Viewer (hanya baca) di workspace ini.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
     if (existingMemo != null && !_canEditMemo(existingMemo)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -1276,6 +1289,8 @@ class _KanbanBoardState extends State<KanbanBoard> {
                                         ...cards.map((memo) {
                                           return Draggable<Memo>(
                                             data: memo,
+                                            maxSimultaneousDrags:
+                                                widget.canEdit ? null : 0,
                                             onDragStarted: () => setState(
                                               () => _draggingMemoId = memo.id,
                                             ),
@@ -1328,34 +1343,36 @@ class _KanbanBoardState extends State<KanbanBoard> {
                                 ),
                               ),
 
-                              // + Add card button (tetap menempel di bawah kolom)
-                              const SizedBox(height: 6),
-                              GestureDetector(
-                                onTap: () => _openTaskFormSheet(colId),
-                                child: Container(
-                                  width: double.infinity,
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 10,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(16),
-                                    border: Border.all(
-                                      color: AppTheme.line,
-                                      width: 1.2,
+                              // + Add card button (hanya untuk Owner/Editor)
+                              if (widget.canEdit) ...[
+                                const SizedBox(height: 6),
+                                GestureDetector(
+                                  onTap: () => _openTaskFormSheet(colId),
+                                  child: Container(
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 10,
                                     ),
-                                  ),
-                                  child: const Center(
-                                    child: Text(
-                                      '+ Add card',
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w700,
-                                        color: AppTheme.muted,
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(16),
+                                      border: Border.all(
+                                        color: AppTheme.line,
+                                        width: 1.2,
+                                      ),
+                                    ),
+                                    child: const Center(
+                                      child: Text(
+                                        '+ Add card',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppTheme.muted,
+                                        ),
                                       ),
                                     ),
                                   ),
                                 ),
-                              ),
+                              ],
                             ],
                           ),
                         );
@@ -1623,8 +1640,8 @@ class _KanbanBoardState extends State<KanbanBoard> {
           ),
         ),
 
-        // Quick move column buttons at bottom of card for instant 1-tap move
-        if (!isDraggingFeedback) ...[
+        // Quick move column buttons at bottom of card for instant 1-tap move (Owner/Editor)
+        if (!isDraggingFeedback && widget.canEdit) ...[
           const SizedBox(height: 8),
           Container(
             padding: const EdgeInsets.only(top: 6),

@@ -14,12 +14,14 @@ class PickedAttachmentFile {
   final String sizeLabel;
   final String type; // 'Photo', 'Video', 'PDF', 'Document'
   final String? dataUrl;
+  final bool wasCompressed;
 
   const PickedAttachmentFile({
     required this.name,
     required this.sizeLabel,
     required this.type,
     this.dataUrl,
+    this.wasCompressed = false,
   });
 }
 
@@ -132,11 +134,14 @@ Future<PickedAttachmentFile?> pickAttachmentFromDevice({
       final sizeBytes = (result['sizeBytes'] as num?)?.toInt() ?? 0;
       final pickedType = (result['type'] as String?) ?? type;
       final dataUrl = result['dataUrl'] as String?;
+      final wasCompressed = (result['wasCompressed'] as bool?) ?? false;
+      final baseLabel = _formatBytes(sizeBytes);
       return PickedAttachmentFile(
         name: name,
-        sizeLabel: _formatBytes(sizeBytes),
+        sizeLabel: wasCompressed ? '$baseLabel (terkompresi)' : baseLabel,
         type: pickedType,
         dataUrl: dataUrl,
+        wasCompressed: wasCompressed,
       );
     } on MissingPluginException {
       // Fallback jika aplikasi belum di-rebuild penuh (hot reload saja)

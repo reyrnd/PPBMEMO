@@ -16,6 +16,7 @@ import '../board/canvas_board.dart';
 import '../board/kanban_board.dart';
 import '../cubit/workspace_cubit.dart';
 import '../models/workspace.dart';
+import '../models/workspace_member.dart';
 
 class WorkspaceDetailScreen extends StatefulWidget {
   final Workspace workspace;
@@ -35,11 +36,19 @@ class _WorkspaceDetailScreenState extends State<WorkspaceDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final workspaces = context.watch<WorkspaceCubit>().state;
+    final workspace = workspaces.firstWhere(
+      (w) => w.id == widget.workspace.id,
+      orElse: () => widget.workspace,
+    );
+    final currentUid = FirebaseAuth.instance.currentUser?.uid;
+    final canEdit = workspace.canEdit(currentUid);
+
     return BlocBuilder<MemoCubit, MemoState>(
       builder: (context, state) {
         final workspaceMemos = state is MemoLoaded
             ? state.memos
-                .where((memo) => memo.workspaceId == widget.workspace.id)
+                .where((memo) => memo.workspaceId == workspace.id)
                 .toList()
             : <Memo>[];
         final isLoading = state is MemoLoading;
@@ -61,13 +70,14 @@ class _WorkspaceDetailScreenState extends State<WorkspaceDetailScreen> {
               children: [
                 Positioned.fill(
                   child: CanvasBoard(
-                    workspaceId: widget.workspace.id,
-                    workspaceName: widget.workspace.title,
+                    workspaceId: workspace.id,
+                    workspaceName: workspace.title,
                     memos: workspaceMemos,
                     isFullScreen: true,
+                    canEdit: canEdit,
                     onMemoMoved: (memo, position) =>
                         context.read<MemoCubit>().updateMemoPosition(
-                              widget.workspace.id,
+                              workspace.id,
                               memo.id,
                               position.dx,
                               position.dy,
@@ -112,7 +122,7 @@ class _WorkspaceDetailScreenState extends State<WorkspaceDetailScreen> {
                             boxShadow: const [AppTheme.shadowSoft],
                           ),
                           child: Text(
-                            widget.workspace.title,
+                            workspace.title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -159,9 +169,9 @@ class _WorkspaceDetailScreenState extends State<WorkspaceDetailScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const SizedBox(height: 16),
-                    _buildTopNavBar(widget.workspace),
+                    _buildTopNavBar(workspace),
                     const SizedBox(height: 20),
-                    _buildWorkspaceInfoCard(widget.workspace),
+                    _buildWorkspaceInfoCard(workspace),
                     const SizedBox(height: 16),
                     _buildStatsGrid(
                       workspaceMemos.length,
@@ -174,12 +184,12 @@ class _WorkspaceDetailScreenState extends State<WorkspaceDetailScreen> {
                     const SizedBox(height: 24),
                     if (_activeTab == 'Overview') ...[
                       _buildSectionTitle(
-                        'Members',
+                        'Members (${workspace.members.length})',
                         actionText: 'View all',
-                        onAction: () {},
+                        onAction: () => _showAllMembersSheet(workspace),
                       ),
                       const SizedBox(height: 12),
-                      _buildMembersList(widget.workspace),
+                      _buildMembersList(workspace),
                       const SizedBox(height: 24),
                       _buildSectionTitle(
                         'Recent activity',
@@ -191,19 +201,20 @@ class _WorkspaceDetailScreenState extends State<WorkspaceDetailScreen> {
                         ),
                       ),
                       const SizedBox(height: 12),
-                      _buildActivityList(widget.workspace),
+                      _buildActivityList(workspace),
                     ] else ...[
                       BoardView(
                         selectedBoard: _selectedBoard,
                         onBoardChanged: (next) =>
                             setState(() => _selectedBoard = next),
                         canvasBoard: CanvasBoard(
-                          workspaceId: widget.workspace.id,
-                          workspaceName: widget.workspace.title,
+                          workspaceId: workspace.id,
+                          workspaceName: workspace.title,
                           memos: workspaceMemos,
+                          canEdit: canEdit,
                           onMemoMoved: (memo, position) =>
                               context.read<MemoCubit>().updateMemoPosition(
-                                    widget.workspace.id,
+                                    workspace.id,
                                     memo.id,
                                     position.dx,
                                     position.dy,
@@ -211,8 +222,9 @@ class _WorkspaceDetailScreenState extends State<WorkspaceDetailScreen> {
                           onMemoTap: _openMemo,
                         ),
                         kanbanBoard: KanbanBoard(
-                          workspaceId: widget.workspace.id,
-                          workspaceName: widget.workspace.title,
+                          workspaceId: workspace.id,
+                          workspaceName: workspace.title,
+                          canEdit: canEdit,
                         ),
                       ),
                     ],
@@ -246,8 +258,8 @@ class _WorkspaceDetailScreenState extends State<WorkspaceDetailScreen> {
   }
 
   Widget _buildTopNavBar(Workspace workspace) {
-    final isOwner =
-        workspace.isOwnedBy(FirebaseAuth.instance.currentUser?.uid);
+    final currentUid = FirebaseAuth.instance.currentUser?.uid;
+    final myRole = workspace.roleOf(currentUid);
     return Row(
       children: [
         GestureDetector(
@@ -285,7 +297,7 @@ class _WorkspaceDetailScreenState extends State<WorkspaceDetailScreen> {
               ),
               const SizedBox(height: 2),
               Text(
-                '${isOwner ? 'Owner' : 'Member'} · ${workspace.members.isEmpty ? 1 : workspace.members.length} members',
+                '${myRole.label} · ${workspace.members.isEmpty ? 1 : workspace.members.length} members',
                 style: const TextStyle(
                   fontSize: 10,
                   color: AppTheme.muted,
@@ -959,6 +971,336 @@ class _WorkspaceDetailScreenState extends State<WorkspaceDetailScreen> {
     );
   }
 
+  (Color bg, Color fg) _roleBadgeColors(MemberRole role) {
+    switch (role) {
+      case MemberRole.owner:
+        return (AppTheme.peach, AppTheme.caramel);
+      case MemberRole.editor:
+        return (AppTheme.mint, AppTheme.olive);
+      case MemberRole.viewer:
+        return (AppTheme.lilac, AppTheme.plum);
+    }
+  }
+
+  void _showAllMembersSheet(Workspace initialWorkspace) {
+    final currentUid = FirebaseAuth.instance.currentUser?.uid;
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => BlocBuilder<WorkspaceCubit, List<Workspace>>(
+        builder: (ctx, workspaces) {
+          final liveWs = workspaces.firstWhere(
+            (w) => w.id == initialWorkspace.id,
+            orElse: () => initialWorkspace,
+          );
+          final isOwner = liveWs.canManageMembers(currentUid);
+          final canInvite = liveWs.canEdit(currentUid);
+          final members = liveWs.members;
+          final avatarColors = [
+            AppTheme.ink,
+            AppTheme.caramel,
+            AppTheme.olive,
+            AppTheme.plum,
+          ];
+
+          return SheetFrame(
+            title: 'Semua Anggota (${members.length})',
+            description: isOwner
+                ? 'Kelola peran akses tiap anggota: Editor dapat mengedit memo/board, Viewer hanya baca.'
+                : 'Daftar seluruh anggota beserta peran akses di workspace ini.',
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Legend ringkas hak akses
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppTheme.surface,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: const Wrap(
+                    spacing: 10,
+                    runSpacing: 6,
+                    children: [
+                      Text(
+                        '• Owner: Akses penuh',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.caramel,
+                        ),
+                      ),
+                      Text(
+                        '• Editor: Buat & edit',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.olive,
+                        ),
+                      ),
+                      Text(
+                        '• Viewer: Hanya baca',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.plum,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 340),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(22),
+                      boxShadow: const [AppTheme.shadowSoft],
+                    ),
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: members.length,
+                      separatorBuilder: (_, __) =>
+                          const Divider(height: 1, color: AppTheme.line),
+                      itemBuilder: (_, index) {
+                        final member = members[index];
+                        final isMe = member.userId == currentUid;
+                        final isMemberOwner = member.role == MemberRole.owner ||
+                            member.userId == liveWs.ownerId;
+                        final effectiveRole = isMemberOwner
+                            ? MemberRole.owner
+                            : member.role;
+                        final colors = _roleBadgeColors(effectiveRole);
+
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 36,
+                                height: 36,
+                                decoration: BoxDecoration(
+                                  color:
+                                      avatarColors[index % avatarColors.length],
+                                  shape: BoxShape.circle,
+                                ),
+                                alignment: Alignment.center,
+                                child: Text(
+                                  member.initials.isEmpty
+                                      ? '?'
+                                      : member.initials,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${member.name.isEmpty ? 'Anggota' : member.name}${isMe ? ' (Kamu)' : ''}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppTheme.ink,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      effectiveRole.description,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 9.5,
+                                        color: AppTheme.faint,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              if (isOwner && !isMemberOwner && !isMe) ...[
+                                // Dropdown kecil ubah peran Editor <-> Viewer
+                                PopupMenuButton<MemberRole>(
+                                  tooltip: 'Ubah peran',
+                                  onSelected: (nextRole) async {
+                                    await context
+                                        .read<WorkspaceCubit>()
+                                        .updateMemberRole(
+                                          liveWs.id,
+                                          member.userId,
+                                          nextRole,
+                                        );
+                                    if (!mounted) return;
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'Peran ${member.name} diubah menjadi ${nextRole.label}.',
+                                        ),
+                                        behavior: SnackBarBehavior.floating,
+                                      ),
+                                    );
+                                  },
+                                  itemBuilder: (_) => [
+                                    const PopupMenuItem(
+                                      value: MemberRole.editor,
+                                      child: Text('Editor (Buat & edit)'),
+                                    ),
+                                    const PopupMenuItem(
+                                      value: MemberRole.viewer,
+                                      child: Text('Viewer (Hanya baca)'),
+                                    ),
+                                  ],
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: colors.$1,
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          effectiveRole.label,
+                                          style: TextStyle(
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: colors.$2,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 2),
+                                        Icon(
+                                          Icons.keyboard_arrow_down_rounded,
+                                          size: 13,
+                                          color: colors.$2,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                GestureDetector(
+                                  onTap: () async {
+                                    final confirmed = await showConfirmDialog(
+                                      context: sheetCtx,
+                                      title: 'Keluarkan anggota?',
+                                      message:
+                                          '${member.name} akan dikeluarkan dari workspace "${liveWs.title}".',
+                                      confirmLabel: 'Keluarkan',
+                                      icon: Icons.person_remove_rounded,
+                                    );
+                                    if (!confirmed || !mounted) return;
+                                    await context
+                                        .read<WorkspaceCubit>()
+                                        .removeMember(liveWs.id, member.userId);
+                                    if (!mounted) return;
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          '${member.name} dikeluarkan dari workspace.',
+                                        ),
+                                        behavior: SnackBarBehavior.floating,
+                                      ),
+                                    );
+                                  },
+                                  child: Container(
+                                    width: 26,
+                                    height: 26,
+                                    decoration: const BoxDecoration(
+                                      color: AppTheme.dangerSoft,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: const Icon(
+                                      Icons.close_rounded,
+                                      size: 14,
+                                      color: AppTheme.danger,
+                                    ),
+                                  ),
+                                ),
+                              ] else
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 9,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: colors.$1,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Text(
+                                    effectiveRole.label,
+                                    style: TextStyle(
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: colors.$2,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+                if (canInvite) ...[
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: ElevatedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(sheetCtx);
+                        showInviteWorkspaceSheet(
+                          context: context,
+                          workspace: liveWs,
+                        );
+                      },
+                      icon: const Icon(Icons.person_add_alt_1_rounded, size: 16),
+                      label: const Text(
+                        'Undang anggota baru',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.ink,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(22),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildMembersList(Workspace workspace) {
     final members = workspace.members;
     if (members.isEmpty) {
@@ -967,6 +1309,7 @@ class _WorkspaceDetailScreenState extends State<WorkspaceDetailScreen> {
         style: TextStyle(color: AppTheme.muted),
       );
     }
+    final previewMembers = members.take(4).toList();
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -974,20 +1317,26 @@ class _WorkspaceDetailScreenState extends State<WorkspaceDetailScreen> {
         boxShadow: const [AppTheme.shadowSoft],
       ),
       child: Column(
-        children: List.generate(members.length, (index) {
-          final member = members[index];
-          final isOwner = member.role.name == 'owner';
+        children: List.generate(previewMembers.length, (index) {
+          final member = previewMembers[index];
+          final effectiveRole =
+              (member.role == MemberRole.owner ||
+                      member.userId == workspace.ownerId)
+                  ? MemberRole.owner
+                  : member.role;
+          final badgeColors = _roleBadgeColors(effectiveRole);
           final avatarColors = [
             AppTheme.ink,
             AppTheme.caramel,
             AppTheme.olive,
+            AppTheme.plum,
           ];
           final avatarBg = avatarColors[index % avatarColors.length];
 
           return Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              border: index == members.length - 1
+              border: index == previewMembers.length - 1
                   ? null
                   : const Border(bottom: BorderSide(color: AppTheme.line)),
             ),
@@ -1028,7 +1377,9 @@ class _WorkspaceDetailScreenState extends State<WorkspaceDetailScreen> {
                         member.userId ==
                                 FirebaseAuth.instance.currentUser?.uid
                             ? 'You'
-                            : 'Active now',
+                            : effectiveRole.description,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w500,
@@ -1044,15 +1395,15 @@ class _WorkspaceDetailScreenState extends State<WorkspaceDetailScreen> {
                     vertical: 4,
                   ),
                   decoration: BoxDecoration(
-                    color: isOwner ? AppTheme.peach : AppTheme.surface,
+                    color: badgeColors.$1,
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Text(
-                    isOwner ? 'Owner' : 'Member',
+                    effectiveRole.label,
                     style: TextStyle(
                       fontSize: 9,
                       fontWeight: FontWeight.w700,
-                      color: isOwner ? AppTheme.caramel : AppTheme.muted,
+                      color: badgeColors.$2,
                     ),
                   ),
                 ),

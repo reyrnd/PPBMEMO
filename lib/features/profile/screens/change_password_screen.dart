@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:memospace/core/app_theme.dart';
 import 'package:memospace/core/utils/validators.dart';
+import 'package:memospace/services/auth_service.dart';
 
 class ChangePasswordScreen extends StatefulWidget {
   final ValueChanged<PasswordChangeData>? onSave;
@@ -54,16 +55,23 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
       return;
     }
     try {
-      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Tautan pemulihan dikirim ke $email.')),
-      );
-    } on FirebaseAuthException catch (error) {
+      await AuthService().sendPasswordReset(email);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-            content: Text('Email pemulihan gagal dikirim: ${error.message}')),
+          content: Text(
+            'Tautan pemulihan dikirim ke $email. Cek kotak masuk atau folder Spam.',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(AuthService.friendlyError(error)),
+          behavior: SnackBarBehavior.floating,
+        ),
       );
     }
   }
@@ -102,22 +110,19 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
       );
     } on FirebaseAuthException catch (error) {
       if (!mounted) return;
-      final message = switch (error.code) {
-        'wrong-password' ||
-        'invalid-credential' =>
-          'Kata sandi lama yang dimasukkan salah.',
-        'weak-password' => 'Kata sandi baru terlalu lemah.',
-        'requires-recent-login' =>
-          'Silakan masuk kembali sebelum mengubah kata sandi.',
-        _ => 'Kata sandi gagal diubah. Silakan coba lagi.',
-      };
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
-    } catch (_) {
+      final message = (error.code == 'wrong-password' ||
+              error.code == 'invalid-credential')
+          ? 'Kata sandi lama yang dimasukkan salah.'
+          : AuthService.friendlyError(error);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+      );
+    } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Kata sandi gagal diubah. Silakan coba lagi.'),
+        SnackBar(
+          content: Text(AuthService.friendlyError(error)),
+          behavior: SnackBarBehavior.floating,
         ),
       );
     } finally {

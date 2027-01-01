@@ -121,13 +121,15 @@ class MainActivity : FlutterActivity() {
             // Case 1: Camera photo thumbnail bitmap in extras
             val extraBitmap = data.extras?.get("data") as? Bitmap
             if (extraBitmap != null && pendingUseCamera && pendingType == "Photo") {
-                val bytes = bitmapToJpegBytes(extraBitmap, 82)
+                val scaled = scaleBitmapDown(extraBitmap, 720)
+                val bytes = compressBitmapToBudget(scaled, 180 * 1024)
                 val base64Str = Base64.encodeToString(bytes, Base64.NO_WRAP)
                 val fileName = "Camera_Photo_${System.currentTimeMillis() % 100000}.jpg"
                 callback.success(
                     mapOf(
                         "name" to fileName,
                         "sizeBytes" to bytes.size,
+                        "wasCompressed" to true,
                         "type" to "Photo",
                         "dataUrl" to "data:image/jpeg;base64,$base64Str"
                     )
@@ -161,16 +163,19 @@ class MainActivity : FlutterActivity() {
             }
 
             var dataUrl: String? = null
+            var wasCompressed = false
             if (pendingType == "Photo") {
                 contentResolver.openInputStream(uri)?.use { input ->
                     val rawBytes = input.readBytes()
-                    if (sizeBytes <= 0L) sizeBytes = rawBytes.size.toLong()
-                    val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
+                    val originalSize = if (sizeBytes > 0L) sizeBytes else rawBytes.size.toLong()
+                    val decoded = decodeSampledBitmap(rawBytes, 1080)
                     if (decoded != null) {
                         val scaled = scaleBitmapDown(decoded, 720)
-                        val jpegBytes = bitmapToJpegBytes(scaled, 78)
+                        val jpegBytes = compressBitmapToBudget(scaled, 180 * 1024)
                         val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
                         dataUrl = "data:image/jpeg;base64,$b64"
+                        wasCompressed = jpegBytes.size.toLong() < originalSize
+                        sizeBytes = jpegBytes.size.toLong()
                     }
                 }
             } else if (pendingType == "Video") {
@@ -181,9 +186,10 @@ class MainActivity : FlutterActivity() {
                     retriever.release()
                     if (frame != null) {
                         val scaled = scaleBitmapDown(frame, 640)
-                        val jpegBytes = bitmapToJpegBytes(scaled, 75)
+                        val jpegBytes = compressBitmapToBudget(scaled, 140 * 1024)
                         val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
                         dataUrl = "data:image/jpeg;base64,$b64"
+                        wasCompressed = true
                     }
                 } catch (_: Exception) {
                 }
@@ -213,6 +219,7 @@ class MainActivity : FlutterActivity() {
                 mapOf(
                     "name" to displayName,
                     "sizeBytes" to sizeBytes.toInt(),
+                    "wasCompressed" to wasCompressed,
                     "type" to pendingType,
                     "dataUrl" to dataUrl
                 )
@@ -220,6 +227,29 @@ class MainActivity : FlutterActivity() {
         } catch (e: Exception) {
             callback.error("READ_ERROR", e.localizedMessage, null)
         }
+    }
+
+    private fun decodeSampledBitmap(rawBytes: ByteArray, reqMaxDim: Int): Bitmap? {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, boundsOpts)
+        var sampleSize = 1
+        val largest = max(boundsOpts.outWidth, boundsOpts.outHeight)
+        while (largest / sampleSize > reqMaxDim * 2) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        return BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
+    }
+
+    /// Kompresi iteratif JPEG agar ukuran lampiran aman di bawah batas dokumen Firestore (< 180 KB)
+    private fun compressBitmapToBudget(bitmap: Bitmap, maxBytes: Int): ByteArray {
+        val qualities = intArrayOf(78, 65, 52, 40)
+        var lastBytes = bitmapToJpegBytes(bitmap, 78)
+        for (q in qualities) {
+            lastBytes = bitmapToJpegBytes(bitmap, q)
+            if (lastBytes.size <= maxBytes) return lastBytes
+        }
+        return lastBytes
     }
 
     private fun scaleBitmapDown(bitmap: Bitmap, maxDimension: Int): Bitmap {

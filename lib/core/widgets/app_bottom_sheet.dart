@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../app_theme.dart';
 import '../utils/date_formatter.dart';
+import '../../services/auth_service.dart';
 import '../../features/activity/data/activity_repository.dart';
 import '../../features/activity/models/activity.dart';
 import '../../features/memo/cubit/memo_cubit.dart';
@@ -1778,6 +1779,7 @@ void showEditProfileSheet({
                         try {
                           await FirebaseAuth.instance.currentUser
                               ?.updateDisplayName(newName);
+                          await FirebaseAuth.instance.currentUser?.reload();
                           if (context.mounted) {
                             await context
                                 .read<MemoCubit>()
@@ -1794,7 +1796,7 @@ void showEditProfileSheet({
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
                                 content: Text(
-                                  'Username diperbarui ke "$newName" untuk semua memo Anda.',
+                                  'Nama profil diperbarui ke "$newName" dan disinkronkan ke seluruh memo & ruang kerja.',
                                 ),
                                 behavior: SnackBarBehavior.floating,
                                 backgroundColor: AppTheme.ink,
@@ -1802,7 +1804,18 @@ void showEditProfileSheet({
                             );
                           }
                         } catch (e) {
-                          setModalState(() => isSaving = false);
+                          if (ctx.mounted) {
+                            setModalState(() => isSaving = false);
+                          }
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(AuthService.friendlyError(e)),
+                                behavior: SnackBarBehavior.floating,
+                                backgroundColor: AppTheme.danger,
+                              ),
+                            );
+                          }
                         }
                       },
                 style: ElevatedButton.styleFrom(
@@ -1960,6 +1973,7 @@ Widget _buildToggleRow({
 void showAccountSettingsSheet({
   required BuildContext context,
   required VoidCallback onLogout,
+  VoidCallback? onProfileUpdated,
 }) {
   final user = FirebaseAuth.instance.currentUser;
   final email = user?.email ?? 'naya@memospace.app';
@@ -1989,7 +2003,9 @@ void showAccountSettingsSheet({
                   onTap: () {
                     Navigator.pop(ctx);
                     showEditProfileSheet(
-                        context: context, onProfileUpdated: () {});
+                      context: context,
+                      onProfileUpdated: onProfileUpdated ?? () {},
+                    );
                   },
                 ),
                 _buildActionRow(
@@ -2003,21 +2019,39 @@ void showAccountSettingsSheet({
                   label: 'Reset password link',
                   trailing: 'Send email',
                   onTap: () async {
+                    final targetEmail = user?.email;
+                    if (targetEmail == null || targetEmail.isEmpty) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Email akun tidak tersedia.'),
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      }
+                      return;
+                    }
                     try {
-                      if (user?.email != null) {
-                        await FirebaseAuth.instance
-                            .sendPasswordResetEmail(email: user!.email!);
-                        if (ctx.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                                content: Text('Reset link sent to $email')),
-                          );
-                        }
+                      await AuthService().sendPasswordReset(targetEmail);
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Tautan reset kata sandi dikirim ke $targetEmail. Cek kotak masuk atau folder Spam.',
+                            ),
+                            behavior: SnackBarBehavior.floating,
+                            backgroundColor: AppTheme.olive,
+                          ),
+                        );
                       }
                     } catch (e) {
-                      if (ctx.mounted) {
+                      if (context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('Error: $e')),
+                          SnackBar(
+                            content: Text(AuthService.friendlyError(e)),
+                            behavior: SnackBarBehavior.floating,
+                            backgroundColor: AppTheme.danger,
+                          ),
                         );
                       }
                     }

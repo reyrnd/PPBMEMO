@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:memospace/core/connectivity/connectivity_cubit.dart';
 import 'package:memospace/features/workspace/models/workspace.dart';
+import 'package:memospace/features/workspace/models/workspace_member.dart';
 import 'package:rxdart/rxdart.dart';
 
 class WorkspaceRepository {
@@ -161,7 +162,7 @@ class WorkspaceRepository {
     final workspaceId = invite['workspaceId'] as String;
     await _db.collection('workspaces').doc(workspaceId).update({
       'memberIds': FieldValue.arrayUnion([u.uid]),
-      'members.${u.uid}': {'name': u.displayName ?? '', 'role': 'member'},
+      'members.${u.uid}': {'name': u.displayName ?? '', 'role': 'editor'},
       'memberInitials': FieldValue.arrayUnion([_initials(u.displayName)]),
     });
     try {
@@ -209,7 +210,7 @@ class WorkspaceRepository {
 
       transaction.update(workspaceRef, {
         'memberIds': FieldValue.arrayUnion([invitedUser.id]),
-        'members.${invitedUser.id}': {'name': name, 'role': 'member'},
+        'members.${invitedUser.id}': {'name': name, 'role': 'editor'},
         'memberInitials': FieldValue.arrayUnion([_initials(name)]),
       });
     });
@@ -233,6 +234,32 @@ class WorkspaceRepository {
           'memberIds': FieldValue.arrayRemove([u.uid]),
           'members.${u.uid}': FieldValue.delete(),
         }));
+  }
+
+  /// Mengubah peran anggota workspace (Owner -> Editor / Viewer).
+  Future<void> updateMemberRole(
+    String workspaceId,
+    String memberUid,
+    MemberRole newRole,
+  ) async {
+    if (newRole == MemberRole.owner) return;
+    await _writeOfflineSafe(
+      () => _db.collection('workspaces').doc(workspaceId).update({
+        'members.$memberUid.role': newRole.firestoreValue,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }),
+    );
+  }
+
+  /// Mengeluarkan anggota dari workspace (khusus Owner).
+  Future<void> removeMember(String workspaceId, String memberUid) async {
+    await _writeOfflineSafe(
+      () => _db.collection('workspaces').doc(workspaceId).update({
+        'memberIds': FieldValue.arrayRemove([memberUid]),
+        'members.$memberUid': FieldValue.delete(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }),
+    );
   }
 
   Future<void> delete(String wsId) async {
