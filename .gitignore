@@ -41,3 +41,7 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+/android/build/
+
+# AI Agent / CLI local skills (not part of Flutter app)
+.agents/
